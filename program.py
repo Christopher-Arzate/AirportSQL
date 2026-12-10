@@ -1,3 +1,5 @@
+import calendar
+from datetime import date
 import os
 import psycopg2
 from psycopg2 import OperationalError
@@ -34,7 +36,6 @@ def execute(sql, params=()):
     """INSERT / UPDATE / DELETE: commit and return the number of rows changed."""
     with conn, conn.cursor() as cur:
         cur.execute(sql, params)
-        cur.commit()
         return cur.rowcount
 
 
@@ -81,8 +82,9 @@ def register():
     first = ask("First name")
     middle = optional("Middle initial")
     last = ask("Last name")
-    execute("INSERT INTO customer (email, first_name, last_name, middle_initial) "
-            "VALUES (%s, %s, %s, %s)", (email, first, last, middle and middle[:1].upper()))
+    home = ask("Home airport code (e.g. ORD)").upper()
+    execute("INSERT INTO customer (email, first_name, last_name, middle_initial, home_airport) "
+            "VALUES (%s, %s, %s, %s, %s)", (email, first, last, middle and middle[:1].upper(), home))
     print("Account created. You can now log in.")
 
 
@@ -95,10 +97,10 @@ def login():
     print(f"Welcome, {rows[0][0]}.")
     menu(f"Account: {email}", [
        ("Manage addresses", lambda: address_menu(email)),
-       # ("Manage credit cards", lambda: card_menu(email)),
-       # ("Search and book flights", lambda: search(email)),
-       # ("My bookings", lambda: list_bookings(email)),
-       # ("Cancel a booking", lambda: cancel_booking(email)),
+       ("Manage credit cards", lambda: card_menu(email)),
+       #("Search and book flights", lambda: search(email)),
+       #("My bookings", lambda: list_bookings(email)),
+       #("Cancel a booking", lambda: cancel_booking(email)),
     ])
 
 # ---------- addresses ----------
@@ -161,6 +163,85 @@ def address_menu(email):
     ])
 
 ##-----Credit card menu -----
+
+def list_cards(email):
+    rows = query("SELECT card_number, exp_date, address_id FROM credit_card "
+                 "WHERE email = %s ORDER BY card_number", (email,))
+    for  i, (number, exp, aid) in enumerate(rows, start=1):
+     print(f" [{i}] ****{number[-4:]} (exp {exp:%m/%y}), billing address ID {aid}")
+    if not rows:
+        print(" No credit cards yet.")
+    return rows
+
+def pick_card(email, prompt):
+    """Let the user choose one of their cards by list number; return its card_number."""
+    rows = list_cards(email)
+    if not rows:
+        return None
+    n = int(ask(prompt))
+    if not 1 <= n <= len(rows):
+        raise ValueError("no card with that number")
+    return rows[n - 1][0]
+
+
+
+## Helper function to parse expiry date in MM/YY format into a date object
+def parse_expiry(text):
+    month, year = text.split("/")
+    year = 2000 + int(year)
+    return date(year, int(month), calendar.monthrange(year, int(month))[1])
+
+def billing_address(email):
+    list_addresses(email)
+    aid = int(ask("Billing address ID"))
+    if not query("SELECT 1 FROM address WHERE address_id = %s AND email = %s", (aid, email)):
+        raise ValueError("that is not one of your addresses")
+    return aid
+
+
+def add_card(email):
+    if not list_addresses(email):
+        print("You must add an address first.")
+        return
+    number = ask("Card number")
+    sec=ask("Security code")
+    first = ask("First name on card")
+    last = ask("Last name on card")
+    exp_date = parse_expiry(ask("Expiry date (MM/YY)"))
+    execute("INSERT INTO credit_card (card_number, email, address_id, sec_code, first_name, last_name, exp_date) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)", (number, email, billing_address(email), sec, first, last, exp_date))
+    print("Credit card added.")
+
+
+def update_card(email):
+    number = pick_card(email, "Input Card ID to modify")
+    if not number:
+        return
+    exp = parse_expiry(ask("New expiry MM/YY"))
+    execute("UPDATE credit_card SET exp_date = %s, address_id = %s, sec_code = %s "
+            "WHERE card_number = %s AND email = %s",
+            (exp, billing_address(email), ask("New security code"), number, email))
+    print("Updated.")
+
+def delete_card(email):
+    number = pick_card(email, "Input Card ID to delete")
+    if not number:
+        return  
+    execute("DELETE FROM credit_card WHERE card_number = %s AND email = %s", (number, email))
+    print("Card deleted.")
+
+
+
+def card_menu(email):
+    menu("Credit Cards", [
+        ("List", lambda: list_cards(email)),
+        ("Add", lambda: add_card(email)),
+        ("Modify", lambda: update_card(email)),
+        ("Delete", lambda: delete_card(email)),
+    ])
+
+
+##----- main -----
 
 if __name__ == "__main__":
     try:
