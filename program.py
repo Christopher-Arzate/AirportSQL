@@ -99,8 +99,8 @@ def login():
        ("Manage addresses", lambda: address_menu(email)),
        ("Manage credit cards", lambda: card_menu(email)),
        ("Search and book flights", lambda: search(email)),
-       #("My bookings", lambda: list_bookings(email)),
-       #("Cancel a booking", lambda: cancel_booking(email)),
+       ("My bookings", lambda: list_bookings(email)),
+       ("Cancel a booking", lambda: cancel_booking(email)),
     ])
 
 # ---------- addresses ----------
@@ -394,6 +394,41 @@ def book(email, trips):
                         "card_number, class) VALUES (%s, %s, %s, %s, %s, %s, %s)",
                         f[:3] + (seat_class[0] + str(n), booking_id, card, seat_class))
     print(f"Booked! Your booking number is {booking_id}.")
+
+
+# ---------- my bookings ----------
+def list_bookings(email):
+    # one row per ticket, the join to price gets what each flight cost in the class they booked
+    rows = query("""
+        SELECT b.booking_id, t.air_id, t.flight_number, f.departure_airport, f.arrival_airport,
+               f.departure_time, t.class, t.seat_number, p.amount
+        FROM booking b
+        JOIN ticket t ON t.booking_id = b.booking_id
+        JOIN flight f ON f.air_id = t.air_id AND f.flight_number = t.flight_number AND f.flight_date = t.flight_date
+        JOIN price p ON p.air_id = t.air_id AND p.flight_number = t.flight_number
+             AND p.flight_date = t.flight_date AND p.class = t.class
+        WHERE b.email = %s
+        ORDER BY b.booking_id, f.departure_time""", (email,))
+    last = None
+    for bid, air, num, dep, arr, leaves, seat_class, seat, amount in rows:
+        if bid != last:
+            print(f"Booking {bid}:")
+            last = bid
+        print(f"   {air} {num}: {dep} -> {arr}  leaves {leaves}  {seat_class} seat {seat}  ${amount}")
+    if not rows:
+        print("No bookings yet.")
+    return rows
+
+
+def cancel_booking(email):
+    if not list_bookings(email):
+        return
+    bid = int(ask("Booking # to cancel"))
+    if ask("Are you sure? (y/n)").lower() != "y":
+        return
+    # ticket has ON DELETE CASCADE, so deleting the booking deletes its tickets and frees the seats
+    n = execute("DELETE FROM booking WHERE booking_id = %s AND email = %s", (bid, email))
+    print("Booking cancelled." if n else "No such booking.")
 
 
 ##----- main -----
